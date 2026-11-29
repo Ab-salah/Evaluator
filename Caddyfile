@@ -1,0 +1,11 @@
+# HTTPS in front of the app, used by `docker compose --profile https up -d`.
+# Caddy gets and renews a free Let's Encrypt certificate for DOMAIN on its
+# own: DOMAIN must point at this server and ports 80 and 443 must be open.
+{$DOMAIN} {
+	encode zstd gzip
+	# Photos are resized on the phone first; this only stops oversized uploads.
+	request_body {
+		max_size 20MB
+	}
+	reverse_proxy app:3000
+}

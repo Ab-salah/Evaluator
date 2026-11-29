@@ -1,15 +1,12 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, after } from "next/server";
 import { prisma } from "@/lib/db";
-import { computeScore, type ElementCounts } from "@/lib/scoring";
-import { getMatrixRules } from "@/lib/matrix";
-import { canonicalBrand, getKnownBrands } from "@/lib/brands";
-import { detectBrandVisibility, type BrandDetection } from "@/lib/ai-vision";
-import { isSupportedMediaType, saveSubmissionImage } from "@/lib/storage";
-
-// Vision scoring of a busy storefront can take well over a minute. The
-// Anthropic client times out before this, so a slow call is FLAGGED rather
-// than killed mid-request (which would leave the submission PENDING).
-export const maxDuration = 300;
+import { apiUser } from "@/lib/auth";
+import { aiEnabled } from "@/lib/ai-vision";
+import { bodyTooLarge, isSupportedMediaType, MAX_PHOTO_BYTES, saveSubmissionImage } from "@/lib/storage";
+import { scoreSubmission, UNNAMED_SHOP } from "@/lib/scoring-job";
+import { bad } from "@/lib/http";
+import { DEMO_MODE } from "@/lib/demo/mode";
+import { DEMO_SAMPLES } from "@/lib/demo/catalog";
 
 function optionalCoordinate(value: FormDataEntryValue | null, limit: number): number | undefined | null {
   if (value === null || String(value).trim() === "") return undefined;
@@ -17,95 +14,69 @@ function optionalCoordinate(value: FormDataEntryValue | null, limit: number): nu
   return Number.isFinite(n) && Math.abs(n) <= limit ? n : null;
 }
 
-export async function GET(req: NextRequest) {
-  const shopId = req.nextUrl.searchParams.get("shopId") ?? undefined;
+const text = (form: FormData, key: string) => String(form.get(key) ?? "").trim() || undefined;
 
-  const submissions = await prisma.submission.findMany({
-    where: { shopId },
-    include: { shop: true, submittedBy: true, brandScores: true },
-    orderBy: { createdAt: "desc" },
+/**
+ * The shop a typed name refers to. When exactly one shop has that name it is
+ * the same shop, code or not; when several do (e.g. branches with their own
+ * codes), only one without a code is reused, so branches never get mixed up.
+ * A city tells same-named shops in different areas apart (surveys record
+ * shops per area).
+ */
+async function shopNamed(name: string, city?: string | null) {
+  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  const matches = await prisma.shop.findMany({
+    where: { name: { equals: name, mode: "insensitive" } },
+    select: { id: true, code: true, city: true },
+    orderBy: { createdAt: "asc" },
   });
-
-  return NextResponse.json({ submissions });
+  const known = city ? matches.filter((m) => !m.city || same(m.city, city)) : matches;
+  const here = city ? known.filter((m) => m.city && same(m.city, city)) : [];
+  if (here.length > 0) return here.find((m) => m.code === null) ?? here[0];
+  return known.length === 1 ? known[0] : (known.find((m) => m.code === null) ?? null);
 }
 
-// Merges entries that name the same operator once spellings are normalised.
-function mergeByBrand(detections: BrandDetection[], known: string[]): BrandDetection[] {
-  const merged = new Map<string, BrandDetection>();
-  for (const d of detections) {
-    const brand = canonicalBrand(d.brand, known);
-    const existing = merged.get(brand);
-    if (!existing) {
-      merged.set(brand, { ...d, brand });
-      continue;
-    }
-    const counts: ElementCounts = { ...existing.counts };
-    for (const [key, n] of Object.entries(d.counts)) counts[key] = (counts[key] ?? 0) + n;
-    merged.set(brand, { brand, counts, reasoning: { ...existing.reasoning, ...d.reasoning } });
-  }
-  return [...merged.values()];
-}
-
+/**
+ * Saves the photo and answers straight away; AI scoring runs in the
+ * background (after the response) so a rep can move on to the next shop.
+ * The audit page polls until the score lands.
+ */
 export async function POST(req: NextRequest) {
+  const auth = await apiUser();
+  if (auth.error) return auth.error;
+
+  if (bodyTooLarge(req.headers)) return bad("That photo is too large. Retake it or pick a smaller one.", 413);
   const form = await req.formData();
-
-  const shopName = String(form.get("shopName") ?? "").trim();
-  const shopCode = String(form.get("shopCode") ?? "").trim() || undefined;
-  const region = String(form.get("region") ?? "").trim() || undefined;
-  const city = String(form.get("city") ?? "").trim() || undefined;
-
-  const submitterName = String(form.get("submitterName") ?? "").trim();
-  const submitterEmail = String(form.get("submitterEmail") ?? "").trim();
-
+  // Demo sample photos carry their shop's name, in case the field was cleared.
+  const sample = DEMO_MODE ? DEMO_SAMPLES.find((x) => x.slug === text(form, "demoSample")) : undefined;
+  const shopName = text(form, "shopName") ?? sample?.name;
+  const shopCode = text(form, "shopCode");
+  const region = text(form, "region");
+  const city = text(form, "city");
+  const locationLabel = text(form, "locationLabel");
   const latitude = optionalCoordinate(form.get("latitude"), 90);
   const longitude = optionalCoordinate(form.get("longitude"), 180);
-  const locationLabel = String(form.get("locationLabel") ?? "").trim() || undefined;
-
   const image = form.get("image");
 
-  if (!shopName) {
-    return NextResponse.json({ error: "shopName is required" }, { status: 400 });
-  }
-  if (latitude === null || longitude === null) {
-    return NextResponse.json({ error: "latitude/longitude must be valid coordinates" }, { status: 400 });
-  }
-  if (!(image instanceof File)) {
-    return NextResponse.json({ error: "image file is required" }, { status: 400 });
-  }
-  const mediaType = image.type;
-  if (!isSupportedMediaType(mediaType)) {
-    return NextResponse.json(
-      { error: `Unsupported image type: ${mediaType}. Use JPEG, PNG or WebP.` },
-      { status: 400 },
-    );
-  }
+  if (!shopName && !(await aiEnabled())) return bad("Enter the shop's name.");
+  if (latitude === null || longitude === null) return bad("latitude/longitude must be valid coordinates");
+  if (!(image instanceof File)) return bad("Add a photo of the shop front.");
+  if (!isSupportedMediaType(image.type)) return bad(`Unsupported image type: ${image.type}. Use JPEG, PNG or WebP.`);
+  if (image.size > MAX_PHOTO_BYTES) return bad("That photo is too large. Retake it or pick a smaller one.", 413);
 
-  const buffer = Buffer.from(await image.arrayBuffer());
-  const imagePath = await saveSubmissionImage(buffer, mediaType);
+  const imagePath = await saveSubmissionImage(Buffer.from(await image.arrayBuffer()), image.type);
 
+  const name = shopName ?? UNNAMED_SHOP;
   const shop = shopCode
-    ? await prisma.shop.upsert({
-        where: { code: shopCode },
-        update: {},
-        create: { name: shopName, code: shopCode, region, city },
-      })
-    : ((await prisma.shop.findFirst({ where: { name: shopName, code: null } })) ??
-      (await prisma.shop.create({ data: { name: shopName, region, city } })));
-
-  let submittedById: string | undefined;
-  if (submitterEmail) {
-    const user = await prisma.user.upsert({
-      where: { email: submitterEmail },
-      update: {},
-      create: { email: submitterEmail, name: submitterName || submitterEmail },
-    });
-    submittedById = user.id;
-  }
+    ? await prisma.shop.upsert({ where: { code: shopCode }, update: {}, create: { name, code: shopCode, region, city } })
+    : shopName
+      ? ((await shopNamed(shopName, city)) ?? (await prisma.shop.create({ data: { name, region, city } })))
+      : await prisma.shop.create({ data: { name, region, city } });
 
   const submission = await prisma.submission.create({
     data: {
       shopId: shop.id,
-      submittedById,
+      submittedById: auth.user.id,
       imagePath,
       latitude,
       longitude,
@@ -114,56 +85,7 @@ export async function POST(req: NextRequest) {
     },
   });
 
-  try {
-    const [rules, knownBrands] = await Promise.all([getMatrixRules(), getKnownBrands()]);
-    const detection = await detectBrandVisibility({
-      imageBase64: buffer.toString("base64"),
-      mediaType,
-      rules,
-      knownBrands,
-    });
-    const brands = mergeByBrand(detection.brands, knownBrands);
+  after(() => scoreSubmission(submission.id));
 
-    const scored = await prisma.submission.update({
-      where: { id: submission.id },
-      data: {
-        status: "SCORED",
-        aiSummary: detection.overallSummary,
-        aiConfidence: detection.confidence,
-        subjectiveRatings: {
-          customerAppeal: detection.customerAppeal,
-          industryStandard: detection.industryStandard,
-        },
-        brandScores: {
-          create: brands.map((b) => {
-            const score = computeScore(b.counts, rules).totalScore;
-            return {
-              brand: b.brand,
-              aiCounts: b.counts,
-              aiScore: score,
-              reasoning: b.reasoning,
-              finalCounts: b.counts,
-              finalScore: score,
-            };
-          }),
-        },
-      },
-      include: { shop: true, brandScores: true },
-    });
-
-    return NextResponse.json({ submission: scored }, { status: 201 });
-  } catch (err) {
-    await prisma.submission.update({
-      where: { id: submission.id },
-      data: { status: "FLAGGED", aiSummary: `AI scoring failed: ${(err as Error).message}` },
-    });
-    return NextResponse.json(
-      {
-        submission,
-        error:
-          "Photo was saved but automatic scoring failed. A reviewer can score it manually.",
-      },
-      { status: 202 },
-    );
-  }
+  return Response.json({ submission: { id: submission.id } }, { status: 201 });
 }
