@@ -1,6 +1,8 @@
 # One-command self-hosted install: app + Postgres + persistent photo storage.
 #   cp .env.example .env   # then edit it
 #   docker compose up -d --build
+# With automatic HTTPS for a public domain (set DOMAIN in .env first):
+#   docker compose --profile https up -d --build
 services:
   db:
     image: postgres:17-alpine
@@ -32,6 +34,26 @@ services:
     volumes:
       - uploads:/data
 
+  # Optional HTTPS front door (Caddy, free Let's Encrypt certificates).
+  https:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    restart: unless-stopped
+    depends_on:
+      - app
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
 volumes:
   pgdata:
   uploads:
+  caddy_data:
+  caddy_config:

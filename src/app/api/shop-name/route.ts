@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { apiUser } from "@/lib/auth";
 import { aiEnabled, describeAiError, readShopName } from "@/lib/ai-vision";
-import { isSupportedMediaType } from "@/lib/storage";
+import { bodyTooLarge, isSupportedMediaType, MAX_PHOTO_BYTES } from "@/lib/storage";
 import { bad } from "@/lib/http";
 import { DEMO_MODE } from "@/lib/demo/mode";
 import { simulateShopName } from "@/lib/demo/simulate";
@@ -11,10 +11,12 @@ export async function POST(req: NextRequest) {
   if (auth.error) return auth.error;
   if (!(await aiEnabled())) return Response.json({ shopName: null, aiDisabled: true });
 
+  if (bodyTooLarge(req.headers)) return bad("That photo is too large.", 413);
   const form = await req.formData();
   const image = form.get("image");
   if (!(image instanceof File)) return bad("image file is required");
   if (!isSupportedMediaType(image.type)) return bad(`Unsupported image type: ${image.type}`);
+  if (image.size > MAX_PHOTO_BYTES) return bad("That photo is too large.", 413);
 
   try {
     const buffer = Buffer.from(await image.arrayBuffer());

@@ -95,3 +95,24 @@
     animation: none !important;
   }
 }
+
+/* Printing (the survey report's Print button, or Save as PDF): page chrome
+   is hidden with print:hidden; cards keep together and charts keep colour. */
+@media print {
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+  body {
+    background: #ffffff;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  details > summary {
+    display: none;
+  }
+  section,
+  figure {
+    break-inside: avoid;
+  }
+}

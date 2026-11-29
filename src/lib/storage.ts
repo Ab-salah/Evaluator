@@ -17,6 +17,12 @@ const MIME_BY_EXT: Record<string, SupportedMediaType> = {
 export type SupportedMediaType = keyof typeof EXT_BY_MIME;
 
 export const PHOTO_PREFIX = "submissions/";
+
+/** Largest photo accepted. Phones send about 0.5 MB after the in-browser resize; this only stops abuse. */
+export const MAX_PHOTO_BYTES = 15 * 1024 * 1024;
+
+/** True when a request body is declared larger than a photo upload can be (checked before reading it). */
+export const bodyTooLarge = (headers: Headers) => Number(headers.get("content-length") ?? 0) > MAX_PHOTO_BYTES + 1024 * 1024;
 const URL_PREFIX = "/api/photos/";
 
 // Photos live on local disk (a Docker volume in production). They are shop

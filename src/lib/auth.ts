@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import type { Role } from "@prisma/client";
 import { prisma } from "./db";
 import { hashPassword } from "./password";
+import { ensureDemoData } from "./demo/seed";
 
 export const SESSION_COOKIE = "ve_session";
 const SESSION_DAYS = 14;
@@ -62,6 +63,9 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
 
 /** For pages: redirects to /login when signed out. */
 export async function requireUser(): Promise<CurrentUser> {
+  // Demo mode only (a no-op otherwise): pages render alongside the layout,
+  // so each waits for the sample data itself on the first request after a start.
+  await ensureDemoData();
   const user = await getCurrentUser();
   if (!user) redirect("/login");
   return user;

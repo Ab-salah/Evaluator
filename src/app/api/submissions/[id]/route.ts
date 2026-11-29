@@ -91,13 +91,13 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   const { id } = await params;
   const submission = await prisma.submission.findUnique({
     where: { id },
-    select: { imagePath: true, shopId: true, shop: { select: { _count: { select: { submissions: true } } } } },
+    select: { imagePath: true, shopId: true, shop: { select: { _count: { select: { submissions: true, surveys: true } } } } },
   });
   if (!submission) return bad("Not found", 404);
 
   await prisma.submission.delete({ where: { id } });
-  // Drop the shop too when this was its only audit, so it leaves the rankings.
-  if (submission.shop._count.submissions <= 1) await prisma.shop.delete({ where: { id: submission.shopId } }).catch(() => {});
+  // Drop the shop too when this was its only audit and it has no survey answers, so it leaves the rankings.
+  if (submission.shop._count.submissions <= 1 && submission.shop._count.surveys === 0) await prisma.shop.delete({ where: { id: submission.shopId } }).catch(() => {});
   await deleteSubmissionImage(submission.imagePath).catch((e) => console.error("[delete] photo cleanup failed:", e));
   return Response.json({ ok: true });
 }

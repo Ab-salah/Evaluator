@@ -11,6 +11,7 @@ import { AuditRow } from "@/components/AuditRow";
 import { actionPlan, HOME_BRAND } from "@/lib/action-plan";
 import { btn, Card, CardHeader, EmptyState, Icon, Photo, type IconName } from "@/components/ui";
 import { TrendChart } from "@/components/TrendChart";
+import { SurveySnapshot } from "@/components/SurveySnapshot";
 
 export const dynamic = "force-dynamic";
 
@@ -120,9 +121,14 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             <Link href="/submit" className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-extrabold text-brand-900 transition hover:bg-brand-50 active:scale-[0.98]">
               <Icon name="camera" className="h-4 w-4" /> New audit
             </Link>
+            <Link href="/surveys/new" className="inline-flex items-center gap-2 rounded-xl bg-white/10 px-4 py-2.5 text-sm font-extrabold text-white ring-1 ring-white/30 transition hover:bg-white/20 active:scale-[0.98]">
+              <Icon name="clipboard" className="h-4 w-4" /> New survey
+            </Link>
           </div>
         </div>
       </section>
+
+      <SurveySnapshot />
 
       {data.totalAudits === 0 ? (
         <Card>

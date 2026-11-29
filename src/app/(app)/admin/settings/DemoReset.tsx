@@ -20,7 +20,7 @@ export function DemoReset() {
         onClick={() => {
           if (
             !confirm(
-              "Reset the demo? Every audit, shop and photo is replaced by the original sample data, the matrix goes back to its defaults, accounts you added are removed and the demo accounts get their original passwords.",
+              "Reset the demo? Every audit, survey, shop and photo is replaced by the original sample data, the matrix goes back to its defaults, accounts you added are removed and the demo accounts get their original passwords.",
             )
           )
             return;

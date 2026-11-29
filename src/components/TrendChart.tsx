@@ -8,11 +8,17 @@ const H = 200; // plot height
 const PAD = { top: 12, right: 92, bottom: 26, left: 34 };
 const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
 
-/** Axis top and tick step: the ticks always reach the top of the plot. */
-function scale(v: number) {
+/** Axis range and tick step: the ticks always reach the top of the plot. */
+function scale(v: number, domain?: [number, number]) {
+  if (domain) {
+    const [min, max] = domain;
+    const range = Math.max(1, max - min);
+    const step = [1, 2, 5, 10, 20, 25, 50, 100].find((s) => s >= range / 5 && range % s === 0) ?? range;
+    return { min, max, step };
+  }
   const raw = Math.max(1, v * 1.08);
   const step = raw <= 30 ? 5 : 10;
-  return { max: Math.ceil(raw / step) * step, step };
+  return { min: 0, max: Math.ceil(raw / step) * step, step };
 }
 
 /**
@@ -25,12 +31,18 @@ export function TrendChart({
   series,
   unit = "pts",
   caption,
+  domain,
+  suffix = "",
 }: {
   /** One label per point on the x axis, e.g. "12 Oct". */
   labels: string[];
   series: TrendSeries[];
   unit?: string;
   caption: string;
+  /** Fixed y axis range, e.g. [70, 100] for percentages; otherwise 0 to just above the highest value. */
+  domain?: [number, number];
+  /** Written after every value, e.g. "%". */
+  suffix?: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(640);
@@ -45,13 +57,15 @@ export function TrendChart({
   }, []);
 
   const n = labels.length;
-  const { max, step } = scale(Math.max(0, ...series.flatMap((s) => s.values.filter((v): v is number => v !== null))));
+  const { min, max, step } = scale(Math.max(0, ...series.flatMap((s) => s.values.filter((v): v is number => v !== null))), domain);
   const plotW = width - PAD.left - PAD.right;
   const x = (i: number) => PAD.left + (n <= 1 ? plotW / 2 : (i / (n - 1)) * plotW);
-  const y = (v: number) => PAD.top + H - (v / max) * H;
-  const ticks = Array.from({ length: max / step + 1 }, (_, i) => i * step);
-  // Thin the x labels on narrow screens so they never overlap.
-  const every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(plotW / 64))));
+  const y = (v: number) => PAD.top + H - ((Math.min(max, Math.max(min, v)) - min) / (max - min)) * H;
+  const ticks = Array.from({ length: Math.round((max - min) / step) + 1 }, (_, i) => min + i * step);
+  const show = (v: number) => `${fmt(v)}${suffix}`;
+  // Thin the x labels on narrow screens so they never overlap (about 6.5px a character at 11px).
+  const labelW = Math.max(...labels.map((l) => l.length), 1) * 6.5 + 14;
+  const every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(plotW / labelW))));
 
   const paths = series.map((s) => {
     let d = "";
@@ -121,7 +135,7 @@ export function TrendChart({
             <g key={t}>
               <line x1={PAD.left} x2={width - PAD.right + 8} y1={y(t)} y2={y(t)} stroke="#eceef3" strokeWidth={1} />
               <text x={PAD.left - 8} y={y(t)} textAnchor="end" dominantBaseline="middle" fontSize={11} fill="#8a93b3" className="tabular-nums">
-                {t}
+                {show(t)}
               </text>
             </g>
           ))}
@@ -153,7 +167,7 @@ export function TrendChart({
           {endLabels &&
             ends.map((e) => (
               <text key={e.name} x={x(e.i) + 9} y={e.py} dominantBaseline="middle" fontSize={12} fontWeight={700} fill="#1a1438">
-                {e.name} <tspan fontWeight={400} fill="#5b6280">{fmt(e.v)}</tspan>
+                {e.name} <tspan fontWeight={400} fill="#5b6280">{show(e.v)}</tspan>
               </text>
             ))}
         </svg>
@@ -169,7 +183,7 @@ export function TrendChart({
               .map((s) => (
                 <div key={s.name} className="flex items-center gap-2 py-0.5">
                   <span className="h-0.5 w-3 rounded-full" style={{ background: s.color }} />
-                  <span className="font-extrabold tabular-nums text-brand-950">{s.values[active] === null ? "n/a" : fmt(s.values[active]!)}</span>
+                  <span className="font-extrabold tabular-nums text-brand-950">{s.values[active] === null ? "n/a" : show(s.values[active]!)}</span>
                   <span className="text-neutral-500">{s.name}</span>
                 </div>
               ))}
@@ -197,7 +211,7 @@ export function TrendChart({
                   <td className="py-1 pr-3">{l}</td>
                   {series.map((s) => (
                     <td key={s.name} className="py-1 pr-3">
-                      {s.values[i] === null ? "n/a" : fmt(s.values[i]!)}
+                      {s.values[i] === null ? "n/a" : show(s.values[i]!)}
                     </td>
                   ))}
                 </tr>

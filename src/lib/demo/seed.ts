@@ -18,8 +18,11 @@ import {
 import { appealReason, notesFor, standardReason, summaryFor } from "./describe";
 import { DEMO_MODE } from "./mode";
 import { demoFile } from "./simulate";
+import { seedCommentary, seedSurveys } from "./survey-seed";
 
 const SEEDED = "demo.seededAt";
+const SURVEYS_SEEDED = "demo.surveysSeededAt";
+const COMMENTARY_SEEDED = "demo.commentarySeededAt";
 const DAY = 24 * 60 * 60 * 1000;
 const STARTED = Date.now();
 
@@ -49,6 +52,24 @@ async function setUp() {
       update: { value: new Date().toISOString() },
     });
     console.log("[demo] sample shops and audits loaded");
+  }
+  // Survey waves came later, so demos set up before them get them on their next start.
+  if (!(await prisma.appSetting.findUnique({ where: { key: SURVEYS_SEEDED } }))) {
+    await seedSurveys(users);
+    await prisma.appSetting.upsert({
+      where: { key: SURVEYS_SEEDED },
+      create: { key: SURVEYS_SEEDED, value: new Date().toISOString(), updatedBy: "demo" },
+      update: { value: new Date().toISOString() },
+    });
+    console.log("[demo] sample survey waves loaded");
+  }
+  if (!(await prisma.appSetting.findUnique({ where: { key: COMMENTARY_SEEDED } }))) {
+    await seedCommentary();
+    await prisma.appSetting.upsert({
+      where: { key: COMMENTARY_SEEDED },
+      create: { key: COMMENTARY_SEEDED, value: new Date().toISOString(), updatedBy: "demo" },
+      update: { value: new Date().toISOString() },
+    });
   }
   // Photos that were still being scored when the server stopped: finish them.
   const orphans = await prisma.submission.findMany({
@@ -129,7 +150,7 @@ async function seedAudits(users: Record<DemoUserKey, string>) {
 
 /**
  * Demo mode only: puts the demo back to its starting point. Deletes every
- * audit, shop and photo, restores the default matrix and the demo accounts
+ * audit, survey, shop and photo, restores the default matrix and the demo accounts
  * (removing any other account except the one doing the reset), then loads
  * the sample data again.
  */
@@ -139,9 +160,12 @@ export async function resetDemoData(keepUserId: string): Promise<void> {
   await prisma.$transaction([
     prisma.brandScore.deleteMany(),
     prisma.submission.deleteMany(),
+    prisma.surveyOperator.deleteMany(),
+    prisma.surveyResponse.deleteMany(),
+    prisma.surveyWave.deleteMany(),
     prisma.shop.deleteMany(),
     prisma.matrixElement.deleteMany(),
-    prisma.appSetting.deleteMany({ where: { key: SEEDED } }),
+    prisma.appSetting.deleteMany({ where: { key: { in: [SEEDED, SURVEYS_SEEDED, COMMENTARY_SEEDED] } } }),
   ]);
   await Promise.all(photos.map((p) => deleteSubmissionImage(p.imagePath).catch(() => {})));
   const emails = Object.values(DEMO_USERS).map((u) => u.email);

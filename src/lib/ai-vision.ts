@@ -250,3 +250,42 @@ export function describeAiError(err: unknown): string {
   if (err instanceof Anthropic.APIError) return `AI service error (${err.status ?? "unknown"}): ${err.message}`;
   return (err as Error)?.message || "Unknown AI error.";
 }
+
+const CommentarySchema = z.object({
+  observations: z.array(z.string()).describe("3 to 6 observations, most important first, one sentence each."),
+  actions: z.array(z.string()).describe("3 to 6 priority actions, most urgent first, one sentence each starting with a verb."),
+});
+
+/**
+ * Drafts a survey wave's observations and priority actions from a written
+ * brief of its figures and the resellers' comments. An admin reviews and
+ * edits the draft before it goes into the report.
+ */
+export async function draftWaveCommentary(brief: string, homeBrand: string): Promise<{ observations: string[]; actions: string[] }> {
+  const { client, model } = await getClient();
+  const response = await client.beta.messages.parse(
+    {
+      model,
+      max_tokens: 6000,
+      ...FALLBACK,
+      system: `You are a channel analyst at ${homeBrand}, a mobile operator in Bahrain. You write the commentary for the reseller survey wave report that ${homeBrand}'s channel team presents to management.
+
+You get the wave's figures, the previous wave's figures for comparison, shop by shop changes, and the resellers' own comments.
+
+Write:
+- "observations": 3 to 6 observations, most important first. Each is one sentence stating what the figures show and, where the comments explain it, why. Quote figures exactly as given; never invent or estimate numbers.
+- "actions": 3 to 6 priority actions for ${homeBrand}'s channel team, most urgent first. Each is one sentence that starts with a verb and is specific enough to assign, for example by naming the number of shops or the area from the data.
+
+Rules: use only facts in the data. A wave still in progress has fewer shops, so compare percentages, not counts. Keep each item under 35 words. Plain sentences, no markdown, and never use em dashes or en dashes; use commas, colons or full stops instead.`,
+      messages: [{ role: "user", content: brief }],
+      output_config: { effort: "medium", format: betaZodOutputFormat(CommentarySchema) },
+    },
+    { timeout: 3 * 60_000 },
+  );
+  if (response.stop_reason === "refusal") throw new Error("The AI declined to write this commentary. Write it by hand instead.");
+  if (response.stop_reason === "max_tokens") throw new Error("The AI's commentary was cut off. Try drafting it again.");
+  const parsed = response.parsed_output;
+  if (!parsed) throw new Error("The AI's commentary could not be read. Try drafting it again.");
+  const tidy = (list: string[]) => list.map((s) => plain(s).trim()).filter(Boolean).slice(0, 6);
+  return { observations: tidy(parsed.observations), actions: tidy(parsed.actions) };
+}

@@ -39,6 +39,7 @@ model User {
   submissions         Submission[] @relation("SubmittedBy")
   reviewedSubmissions Submission[] @relation("ReviewedBy")
   sessions            Session[]
+  surveys             SurveyResponse[] @relation("SurveyedBy")
 }
 
 // Server-side sessions. The cookie holds a random token; only its SHA-256
@@ -91,6 +92,7 @@ model Shop {
   createdAt DateTime @default(now())
 
   submissions Submission[]
+  surveys     SurveyResponse[]
 }
 
 model Submission {
@@ -151,4 +153,92 @@ model BrandScore {
 
   @@unique([submissionId, brand])
   @@index([brand])
+}
+
+enum WaveStatus {
+  OPEN
+  CLOSED
+}
+
+// One round of reseller survey visits, e.g. "Wave 2 2026" (May to August).
+// Field users can only answer for open waves; the report compares each wave
+// with the ones before it, in order of startsOn.
+model SurveyWave {
+  id        String     @id @default(cuid())
+  name      String     @unique
+  // Short label for chart axes, e.g. "W2-26".
+  shortName String
+  startsOn  DateTime
+  endsOn    DateTime?
+  status    WaveStatus @default(OPEN)
+  // The team's write-up for the report: { observations: string[], actions: string[] }.
+  commentary   Json?
+  commentaryAt DateTime?
+  commentaryBy String?
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  responses SurveyResponse[]
+
+  @@index([startsOn])
+}
+
+// One reseller shop's answers in one wave. Answers that are per operator
+// (branding, SIMs, registration device, coverage) are SurveyOperator rows.
+// Choice answers are stored as the codes in src/lib/survey/questions.ts.
+model SurveyResponse {
+  id            String     @id @default(cuid())
+  wave          SurveyWave @relation(fields: [waveId], references: [id], onDelete: Cascade)
+  waveId        String
+  shop          Shop       @relation(fields: [shopId], references: [id])
+  shopId        String
+  area          String
+  visitedAt     DateTime   @default(now())
+  submittedBy   User?      @relation("SurveyedBy", fields: [submittedById], references: [id], onDelete: SetNull)
+  submittedById String?
+
+  // Operator whose sign board is over the shop, or NON_TELECOM.
+  signBoard      String
+  mostSold       String?
+  // A standard reason code, or the reseller's own words.
+  mostSoldReason String?
+  // YES, NO or NOT_ASKED.
+  wantsHomeSign  String?
+  declineCause   String?
+  // What would help sell the home brand more: a standard code or own words.
+  helpSellMore   String?
+  voice          String?
+
+  // APP for answers entered here, IMPORT for rows from a survey CSV.
+  source    String   @default("APP")
+  // Fingerprint of the imported CSV row, so importing a file twice adds nothing.
+  importKey String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  operators SurveyOperator[]
+
+  @@unique([waveId, shopId])
+  @@index([waveId, area])
+  @@index([shopId])
+  @@index([submittedById])
+  @@index([importKey])
+}
+
+model SurveyOperator {
+  id           String         @id @default(cuid())
+  response     SurveyResponse @relation(fields: [responseId], references: [id], onDelete: Cascade)
+  responseId   String
+  operator     String
+  // FULL, GENERIC or NONE.
+  branding     String
+  simAvailable Boolean
+  // Registration device (MRS) performance: GOOD, FAIR or BAD. Null without SIMs.
+  mrs          String?
+  // GOOD, FAIR, BAD or NOT_AVAILABLE.
+  coverage     String?
+
+  @@unique([responseId, operator])
+  @@index([operator])
 }

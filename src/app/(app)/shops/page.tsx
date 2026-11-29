@@ -16,6 +16,7 @@ const VIEWS = [
   { key: "behind", label: `${HOME_BRAND} behind` },
   { key: "absent", label: `No ${HOME_BRAND}` },
   { key: "unscored", label: "Not scored yet" },
+  { key: "nophoto", label: "No photo yet" },
 ] as const;
 
 function inView(s: ShopSummary, view: string) {
@@ -27,7 +28,9 @@ function inView(s: ShopSummary, view: string) {
     case "absent":
       return !!s.plan && !s.plan.present;
     case "unscored":
-      return !s.plan;
+      return !s.plan && s.audits > 0;
+    case "nophoto":
+      return s.audits === 0;
     default:
       return true;
   }
@@ -35,6 +38,7 @@ function inView(s: ShopSummary, view: string) {
 
 function Standing({ s }: { s: ShopSummary }) {
   const pill = "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold ring-1 ring-inset";
+  if (s.audits === 0) return <span className={`${pill} bg-sky-50 text-sky-800 ring-sky-200`}>Surveyed, no photo audit yet</span>;
   if (!s.plan) {
     const label = s.lastStatus === "PENDING" ? "Scoring…" : s.lastStatus === "FLAGGED" ? "Waiting for a manual score" : "Not scored yet";
     return <span className={`${pill} bg-neutral-100 text-neutral-600 ring-neutral-200`}>{label}</span>;
@@ -80,7 +84,7 @@ export default async function ShopsPage({ searchParams }: { searchParams: Promis
     <div>
       <PageHeader
         title="Shops"
-        subtitle={`${all.length} reseller shop${all.length === 1 ? "" : "s"} audited. Each shop's standing comes from its latest scored audit.`}
+        subtitle={`${all.length} reseller shop${all.length === 1 ? "" : "s"} audited or surveyed. Each shop's standing comes from its latest scored photo audit.`}
         action={
           <Link href="/submit" className={btn.primary}>
             <Icon name="camera" className="h-4 w-4" /> New audit
@@ -97,7 +101,7 @@ export default async function ShopsPage({ searchParams }: { searchParams: Promis
         <div className="-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
           {VIEWS.map((v) => {
             const n = searched.filter((s) => inView(s, v.key)).length;
-            if (v.key === "unscored" && n === 0) return null;
+            if ((v.key === "unscored" || v.key === "nophoto") && n === 0) return null;
             return (
               <Link
                 key={v.key}
@@ -131,7 +135,7 @@ export default async function ShopsPage({ searchParams }: { searchParams: Promis
               )
             }
           >
-            {all.length === 0 ? "Shops appear here after their first audit." : "Try a different search or filter."}
+            {all.length === 0 ? "Shops appear here after their first photo audit or survey." : "Try a different search or filter."}
           </EmptyState>
         ) : (
           <ul className="divide-y divide-neutral-100">
@@ -139,7 +143,13 @@ export default async function ShopsPage({ searchParams }: { searchParams: Promis
               <li key={s.id}>
                 <Link href={`/shops/${s.id}`} className="flex items-center gap-3 px-4 py-3 transition hover:bg-brand-50/60 sm:px-5">
                   <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-neutral-100">
-                    {s.latest && <Photo src={s.latest.imagePath} alt="" className="h-full w-full object-cover" />}
+                    {s.latest ? (
+                      <Photo src={s.latest.imagePath} alt="" className="h-full w-full object-cover" />
+                    ) : (
+                      <span className="flex h-full w-full items-center justify-center text-neutral-300">
+                        <Icon name={s.audits === 0 ? "clipboard" : "camera"} className="h-6 w-6" />
+                      </span>
+                    )}
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -147,11 +157,16 @@ export default async function ShopsPage({ searchParams }: { searchParams: Promis
                       {s.code && <span className="text-[11px] font-bold text-neutral-400">{s.code}</span>}
                     </div>
                     <div className="mt-0.5 truncate text-xs text-neutral-500">
-                      {[...new Set([s.city, s.region].filter(Boolean))].join(" · ") || "No area"} · audited {timeAgo(s.lastAuditAt)}
+                      {[...new Set([s.city, s.region].filter(Boolean))].join(" · ") || "No area"} · last visit {timeAgo(s.lastActivityAt)}
                       {s.audits > 1 ? ` · ${s.audits} audits` : ""}
                     </div>
-                    <div className="mt-1.5">
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
                       <Standing s={s} />
+                      {s.survey && (
+                        <span className="text-[11px] text-neutral-500">
+                          Survey {s.survey.wave}: <b className="text-brand-900">{s.survey.mostSold ?? "no"} most sold</b>
+                        </span>
+                      )}
                     </div>
                   </div>
                   {s.home && (

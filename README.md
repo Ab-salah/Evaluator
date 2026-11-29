@@ -6,8 +6,13 @@ in the photo is counted against the Visibility Matrix, scored, and ranked.
 This replaces the old manual process: subjective scoring, manual effort and
 inconsistent rankings.
 
+It is also the team's **reseller survey** tool: the per-wave questionnaire
+(branding, sign board, SIMs, registration devices, most sold connection,
+coverage, Voice of Reseller) is filled in per shop, and the wave report is
+built from the answers, ready to print or export.
+
 - **Field users** sign in, take or upload a photo, and move on. Scoring runs
-  in the background.
+  in the background. They also fill in the reseller survey for each shop.
 - **Admins** confirm or correct the AI's counts, score photos by hand when AI
   is off or fails, edit the matrix, and manage user accounts.
 - Works on phones (bottom tab bar, camera-first flow) and on desktop
@@ -16,8 +21,8 @@ inconsistent rankings.
 ## Try the demo
 
 The quickest way to see everything working, with no Docker, database or API
-key: it starts an embedded database, loads 13 sample shops with 19 audits,
-and simulates the AI.
+key: it starts an embedded database, loads 13 sample shops with 19 audits
+plus five reseller survey waves across about 95 shops, and simulates the AI.
 
 ```bash
 npm install
@@ -83,7 +88,59 @@ Admins edit elements, points and caps in-app at **Visibility matrix**.
    plus the fewest items that would put Zain ahead of the leading rival.
    Set `HOME_BRAND` to plan for a different operator.
 
+## Reseller survey
+
+The survey replaces the Google Form and the hand-built wave deck.
+
+- **Waves** (admins, under Survey, Waves): one round of visits, for example
+  *Wave 3 2026*, with its dates. Field users answer in open waves; closing a
+  wave keeps it in the report but stops new answers.
+- **New survey** (phone first, also on desktop): set the wave, date and area
+  once, then answer per shop with taps: branding per operator (full, generic
+  or none), sign board, SIMs available, registration device (MRS) per
+  operator sold, most sold connection and why, coverage per operator, a Zain
+  sign board in future, what would help sell Zain more (asked only where Zain
+  is sold but isn't the most sold), cause of any decline, and the Voice of
+  Reseller. **Save and next shop** keeps the wave and area. Answering a shop
+  twice in one wave replaces its earlier answers instead of counting it twice.
+  Shops from the previous wave not surveyed yet in the chosen area show as
+  one-tap picks, and unsaved answers stay on the device (offered back after a
+  refresh or a dropped connection) until they are saved.
+- **Wave progress**: shops from the previous wave surveyed again, by area and
+  by surveyor, and the list still to visit, each with a **Survey** button.
+- **Survey report**: the wave report, compared with the previous wave and
+  filterable by area. Key findings in plain sentences; shops covered per
+  area; SIM availability and branding across waves; branding type and sign
+  boards; registration device ratings; most sold connection and the reasons;
+  coverage ratings; Zain sign board interest and what would help sell more;
+  **Shops to follow up** (no Zain SIMs, device requests, want a Zain sign
+  board); a table by area; and the **Voice of Reseller**, grouped into topics
+  (registration device, commission, network, offers, visits, targets,
+  outdoor kiosks, SIM stock) marked new, more often, less often or stable.
+  **What changed** lists, shop by shop, where Zain SIMs, the most sold
+  connection, Zain branding and the Zain device rating went up or down since
+  the previous wave. **Observations and priority actions** is the team's
+  write-up of the wave: admins draft it with AI (or from the numbers when AI
+  is off), edit it and save it, and it prints with the report.
+  **Print** gives a clean A4 report (or a PDF through Save as PDF), and
+  **KPI table** downloads every figure in the report, wave by wave, for the
+  charts in the wave deck.
+- **Import** (admins, Waves page): the Google Form CSV of an earlier wave.
+  Check the file first to see what would be added; rows are matched to shops
+  by name and area, answers in the resellers' own words are kept as written,
+  and importing the same file twice adds nothing.
+- **Export**: every answer as a CSV in the Google Form column layout, so
+  existing sheets keep working, with the wave, shop code and who surveyed
+  added at the end. An exported file can be imported again.
+- Each shop's page shows its latest survey answers and the history across
+  waves next to its photo audits. Survey topics live in
+  `src/lib/survey/themes.ts` and the answer options in
+  `src/lib/survey/questions.ts`.
+
 ## Hosting (self-hosted with Docker)
+
+**Going live? Follow [docs/GO-LIVE.md](docs/GO-LIVE.md)**: server, HTTPS,
+first sign-in, importing past survey waves, backups and updates, step by step.
 
 Everything runs from one `docker compose` file: the app, PostgreSQL, and a
 volume for photos. It works on any Linux server, an Azure/AWS VM, or a laptop.
@@ -100,8 +157,14 @@ password under **Account**, then add people under **Users**.
 - Database migrations run automatically every time the container starts.
 - Photos are stored in the `uploads` volume, the database in `pgdata`.
   Back up both.
-- Put it behind your usual HTTPS reverse proxy (nginx, IIS/ARR, Azure App
-  Gateway…) and set `APP_URL=https://…` so sign-in cookies are marked Secure.
+- HTTPS: `docker compose --profile https up -d --build` adds a Caddy front
+  door that gets a free certificate for `DOMAIN` on its own. Or put it behind
+  your usual reverse proxy (nginx, IIS/ARR, Azure App Gateway…). Either way set
+  `APP_URL=https://…` so sign-in cookies are marked Secure.
+- Backups: `sh scripts/backup.sh` saves the database and photos under
+  `backups/`; run it nightly from cron.
+- Sign-in is throttled (5 wrong passwords per email in 15 minutes), photos
+  over 15 MB are refused, and browser security headers are sent on every page.
 - Health check: `GET /api/health`.
 - To use the official Zain logo in the header, add `public/logo.svg` (or
   `.png`) and rebuild.
